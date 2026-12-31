@@ -1,0 +1,69 @@
+namespace bloodcrdt
+
+test "rga: insert at end, middle and start" {
+    let t = RgaText.new(1)
+    t.insert(0, 'a')
+    t.insert(1, 'b')
+    t.insert(2, 'c')
+    assert t.text() == "abc"
+    t.insert(1, 'X')
+    assert t.text() == "aXbc"
+    t.insert(0, 'Z')
+    assert t.text() == "ZaXbc"
+    assert t.len() == 5
+}
+
+test "rga: delete tombstones and a stale replica cannot undo it" {
+    let a = RgaText.new(1)
+    a.insert(0, 'a')
+    a.insert(1, 'b')
+    a.insert(2, 'c')
+    let b = a.fork(1)
+    b.delete(1)
+    assert b.text() == "ac"
+    let m = a.merged(b)
+    assert m.text() == "ac"
+    assert b.merged(a).text() == "ac"
+}
+
+test "rga: concurrent inserts converge in both merge orders" {
+    let base = RgaText.new(1)
+    base.insert(0, 'a')
+    base.insert(1, 'c')
+    let x = base.fork(1)
+    let y = base.fork(2)
+    x.insert(1, 'b')
+    y.insert(1, 'd')
+    assert x.text() == "abc"
+    assert y.text() == "adc"
+    let xy = x.merged(y)
+    let yx = y.merged(x)
+    assert xy.text() == yx.text()
+    assert xy.len() == 4
+    assert xy.same_text(xy.merged(xy))
+}
+
+test "rga: many concurrent edits on two replicas always converge" {
+    for seed in 1..40 {
+        let r = Rng.new(seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407))
+        let base = RgaText.new(1)
+        for _ in 0..4 { let i = base.len(); base.insert(i, 'x') }
+        let a = base.fork(1)
+        let b = base.fork(2)
+        for _ in 0..(r.next() % 6) {
+            let ix = (r.next() % (a.len() + 1))
+            a.insert(ix, 'a')
+        }
+        for _ in 0..(r.next() % 6) {
+            let ix = (r.next() % (b.len() + 1))
+            b.insert(ix, 'b')
+        }
+        let m1 = a.merged(b)
+        let m2 = b.merged(a)
+        assert m1.same_text(m2)
+        assert m1.len() == m2.len()
+        assert m1.same_text(m1.merged(m1))
+        assert m1.same_text(m1.merged(a))
+        assert m1.same_text(m1.merged(b))
+    }
+}

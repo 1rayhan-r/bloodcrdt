@@ -1,0 +1,157 @@
+/// RGA (Replicated Growable Array) text CRDT: every character has a unique
+/// (replica, seq) id and a parent id; children of a node are ordered by id and a
+/// depth-first walk gives the total order, so concurrent inserts converge without
+/// any central sequence number.
+namespace bloodcrdt
+
+/// Sentinel parent id meaning "start of the text".
+const HEAD: u64 = 18446744073709551615
+
+/// One character in the replicated array.
+@derive(Copy)
+pub struct Elem {
+    replica: u64,
+    seq: u64,
+    pr: u64,
+    ps: u64,
+    ch: u8,
+    deleted: bool,
+}
+
+/// A replicated text document with one local replica id.
+pub struct RgaText {
+    elems: Vec<Elem>,
+    replica: u64,
+    next_seq: u64,
+}
+
+/// A new empty text for `replica`.
+pub fn RgaText.new(replica: u64) -> RgaText {
+    RgaText { elems: [], replica: replica, next_seq: 0 }
+}
+
+fn id_gt(elems: Vec<Elem>, i: u64, j: u64) -> bool {
+    let a = elems[i]
+    let b = elems[j]
+    if a.replica != b.replica { a.replica > b.replica } else { a.seq > b.seq }
+}
+
+/// Children of (pr, ps) sorted by id, greatest first (the RGA sibling rule).
+fn children_desc(elems: Vec<Elem>, pr: u64, ps: u64) -> Vec<u64> {
+    let cands: Vec<u64> = []
+    for i in 0..elems.len() {
+        if elems[i].pr == pr && elems[i].ps == ps { cands.push(i) }
+    }
+    let out: Vec<u64> = []
+    for _ in 0..cands.len() {
+        let best: u64 = 0
+        let have: bool = false
+        for c in cands {
+            let taken: bool = false
+            for o in out { if o == c { taken = true } }
+            if !taken {
+                if !have { best = c; have = true }
+                else if id_gt(elems, c, best) { best = c }
+            }
+        }
+        out.push(best)
+    }
+    out
+}
+
+fn collect(elems: Vec<Elem>, pr: u64, ps: u64, mut out: Vec<u64>) {
+    let kids = children_desc(elems, pr, ps)
+    for k in kids {
+        out.push(k)
+        let e = elems[k]
+        collect(elems, e.replica, e.seq, mut out)
+    }
+}
+
+/// The document order as indices into `t.elems` (includes tombstones).
+pub fn RgaText.order(t: RgaText) -> Vec<u64> {
+    let out: Vec<u64> = []
+    collect(t.elems, HEAD, HEAD, mut out)
+    out
+}
+
+/// The visible text.
+pub fn RgaText.text(t: RgaText) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in t.order() {
+        if !t.elems[i].deleted { b.push_byte(t.elems[i].ch) }
+    }
+    try { b.into_str()? } catch { _ => "" }
+}
+
+/// Number of visible characters.
+pub fn RgaText.len(t: RgaText) -> u64 {
+    let n: u64 = 0
+    for i in t.order() { if !t.elems[i].deleted { n += 1 } }
+    n
+}
+
+/// Inserts byte `ch` so it becomes the `index`-th visible character.
+pub fn RgaText.insert(mut t: RgaText, index: u64, ch: u8) {
+    let pr: u64 = HEAD
+    let ps: u64 = HEAD
+    let seen: u64 = 0
+    let done: bool = false
+    for i in t.order() {
+        if !done {
+            if seen == index { done = true } else if !t.elems[i].deleted {
+                pr = t.elems[i].replica
+                ps = t.elems[i].seq
+                seen += 1
+            }
+        }
+    }
+    let seq = t.next_seq
+    t.next_seq += 1
+    t.elems.push(Elem { replica: t.replica, seq: seq, pr: pr, ps: ps, ch: ch, deleted: false })
+}
+
+/// Tombstones the `index`-th visible character.
+pub fn RgaText.delete(mut t: RgaText, index: u64) {
+    let seen: u64 = 0
+    for i in t.order() {
+        if !t.elems[i].deleted {
+            if seen == index { t.elems[i].deleted = true }
+            seen += 1
+        }
+    }
+}
+
+fn add_elem(mut out: RgaText, e: Elem) {
+    let found: i64 = 0 - 1
+    for i in 0..out.elems.len() {
+        if out.elems[i].replica == e.replica && out.elems[i].seq == e.seq { found = i.to_i64() }
+    }
+    if found < 0 { out.elems.push(e) } else {
+        let k = found.to_u64()
+        if e.deleted { out.elems[k].deleted = true }
+    }
+}
+
+/// Join of two replicas: union of elements, tombstones win, order is derived.
+pub fn RgaText.merged(a: RgaText, b: RgaText) -> RgaText {
+    let out = RgaText.new(a.replica)
+    out.next_seq = a.next_seq
+    if b.next_seq > out.next_seq { out.next_seq = b.next_seq }
+    for e in a.elems { add_elem(mut out, e) }
+    for e in b.elems { add_elem(mut out, e) }
+    out
+}
+
+/// A copy of `t` that continues editing under a different replica id.
+pub fn RgaText.fork(t: RgaText, replica: u64) -> RgaText {
+    let out = RgaText.new(replica)
+    out.next_seq = t.next_seq
+    for e in t.elems { out.elems.push(e) }
+    out
+}
+
+/// True when both replicas show the same visible text.
+pub fn RgaText.same_text(a: RgaText, b: RgaText) -> bool {
+    a.text() == b.text()
+}
