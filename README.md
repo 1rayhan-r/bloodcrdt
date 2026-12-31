@@ -1,5 +1,7 @@
 # bloodcrdt
 
+[![Written in Blood](https://raw.githubusercontent.com/build-on-blood/brand-kit/main/bob-brand-kit/badges/written-in-blood.svg)](https://github.com/build-on-blood/awesome-blood)
+
 Conflict-free replicated data types for Blood. No dependencies, no capabilities, no FFI —
 pure Blood with a property-tested join.
 
