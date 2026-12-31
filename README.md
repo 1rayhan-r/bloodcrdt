@@ -3,6 +3,10 @@
 Conflict-free replicated data types for Blood. No dependencies, no capabilities, no FFI —
 pure Blood with a property-tested join.
 
+## Demo
+
+<video src="media/bloodcrdt-demo.mp4" controls muted width="540"></video>
+
 ## What's here
 
 | Type | Notes |
