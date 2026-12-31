@@ -1,0 +1,12 @@
+namespace bloodcrdt
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let a = GCounter.new()
+    let b = GCounter.new()
+    a.add(1, 40)
+    b.add(2, 2)
+    let m = GCounter.merged(a, b)
+    std.sys.Stdio.write_out("merged GCounter value: ")?
+    std.sys.Stdio.write_out(std.text.show(GCounter.value(m)))?
+    std.sys.Stdio.write_out("\n")?
+}

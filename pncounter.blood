@@ -1,0 +1,38 @@
+/// Positive-negative counter: two grow-only counters, one for increments and one for decrements.
+namespace bloodcrdt
+
+/// A counter that can go up and down, keyed by replica id.
+pub struct PnCounter {
+    pos: GCounter,
+    neg: GCounter,
+}
+
+/// A zero counter.
+pub fn PnCounter.new() -> PnCounter {
+    PnCounter { pos: GCounter.new(), neg: GCounter.new() }
+}
+
+/// Increments by `n`.
+pub fn PnCounter.add(mut c: PnCounter, replica: u64, n: u64) {
+    c.pos.add(replica, n)
+}
+
+/// Decrements by `n`.
+pub fn PnCounter.sub(mut c: PnCounter, replica: u64, n: u64) {
+    c.neg.add(replica, n)
+}
+
+/// The signed current value.
+pub fn PnCounter.value(c: PnCounter) -> i64 {
+    c.pos.value().to_i64() - c.neg.value().to_i64()
+}
+
+/// The join of two counters.
+pub fn PnCounter.merged(a: PnCounter, b: PnCounter) -> PnCounter {
+    PnCounter { pos: GCounter.merged(a.pos, b.pos), neg: GCounter.merged(a.neg, b.neg) }
+}
+
+/// True when both counters agree on every replica slot.
+pub fn PnCounter.same(a: PnCounter, b: PnCounter) -> bool {
+    GCounter.same(a.pos, b.pos) && GCounter.same(a.neg, b.neg)
+}

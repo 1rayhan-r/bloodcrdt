@@ -1,0 +1,50 @@
+/// Grow-only counter: the simplest state-based CRDT. `merge` is per-key max.
+namespace bloodcrdt
+
+/// A grow-only counter keyed by replica id.
+pub struct GCounter {
+    counts: Map<u64, u64>,
+}
+
+/// An empty counter.
+pub fn GCounter.new() -> GCounter {
+    GCounter { counts: Map.new() }
+}
+
+/// Adds `n` to `replica`'s slot.
+pub fn GCounter.add(mut c: GCounter, replica: u64, n: u64) {
+    let cur = c.counts.lookup(replica) ?? 0
+    c.counts.insert(replica, cur + n)
+}
+
+/// The current total across all replicas.
+pub fn GCounter.value(c: GCounter) -> u64 {
+    let total: u64 = 0
+    for k in c.counts.keys() {
+        total += c.counts.lookup(k) ?? 0
+    }
+    total
+}
+
+/// The join of two counters: the per-replica maximum.
+pub fn GCounter.merged(a: GCounter, b: GCounter) -> GCounter {
+    let out = GCounter.new()
+    for k in a.counts.keys() { out.counts.insert(k, a.counts.lookup(k) ?? 0) }
+    for k in b.counts.keys() {
+        let cur = out.counts.lookup(k) ?? 0
+        let v = b.counts.lookup(k) ?? 0
+        if v > cur { out.counts.insert(k, v) }
+    }
+    out
+}
+
+/// True when both counters hold the same per-replica counts.
+pub fn GCounter.same(a: GCounter, b: GCounter) -> bool {
+    if a.counts.len() != b.counts.len() { false } else {
+        let ok: bool = true
+        for k in a.counts.keys() {
+            if (a.counts.lookup(k) ?? 0) != (b.counts.lookup(k) ?? 0) { ok = false }
+        }
+        ok
+    }
+}

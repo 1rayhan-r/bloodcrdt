@@ -1,0 +1,154 @@
+/// Grow-only, two-phase and observed-remove (add-wins) sets.
+namespace bloodcrdt
+
+/// A set that only grows; elements are u64 ids.
+pub struct GSet {
+    items: Map<u64, bool>,
+}
+
+/// The empty set.
+pub fn GSet.new() -> GSet {
+    GSet { items: Map.new() }
+}
+
+/// Adds `x` to the set.
+pub fn GSet.insert(mut s: GSet, x: u64) {
+    s.items.insert(x, true)
+}
+
+/// True when `x` is in the set.
+pub fn GSet.contains(s: GSet, x: u64) -> bool {
+    s.items.contains(x)
+}
+
+/// The number of elements.
+pub fn GSet.len(s: GSet) -> u64 {
+    s.items.len()
+}
+
+/// The join of two sets: the union.
+pub fn GSet.merged(a: GSet, b: GSet) -> GSet {
+    let out = GSet.new()
+    for k in a.items.keys() { out.items.insert(k, true) }
+    for k in b.items.keys() { out.items.insert(k, true) }
+    out
+}
+
+/// True when both sets hold exactly the same elements.
+pub fn GSet.same(a: GSet, b: GSet) -> bool {
+    if a.items.len() != b.items.len() { false } else {
+        let ok: bool = true
+        for k in a.items.keys() {
+            if !b.items.contains(k) { ok = false }
+        }
+        ok
+    }
+}
+
+/// A set that supports removal through a grow-only tombstone set (remove-wins).
+pub struct TwoPhaseSet {
+    live: GSet,
+    dead: GSet,
+}
+
+/// The empty two-phase set.
+pub fn TwoPhaseSet.new() -> TwoPhaseSet {
+    TwoPhaseSet { live: GSet.new(), dead: GSet.new() }
+}
+
+/// Adds `x` (a removed element stays removed forever).
+pub fn TwoPhaseSet.insert(mut s: TwoPhaseSet, x: u64) {
+    s.live.insert(x)
+}
+
+/// Tombstones `x`.
+pub fn TwoPhaseSet.remove(mut s: TwoPhaseSet, x: u64) {
+    s.dead.insert(x)
+}
+
+/// True when `x` was added and never removed.
+pub fn TwoPhaseSet.contains(s: TwoPhaseSet, x: u64) -> bool {
+    s.live.contains(x) && !s.dead.contains(x)
+}
+
+/// The join of two sets: union of both live sets and both tombstone sets.
+pub fn TwoPhaseSet.merged(a: TwoPhaseSet, b: TwoPhaseSet) -> TwoPhaseSet {
+    TwoPhaseSet { live: GSet.merged(a.live, b.live), dead: GSet.merged(a.dead, b.dead) }
+}
+
+/// One add event: an element and the unique tag of that add.
+@derive(Copy, std.Eq, std.Show)
+pub struct Tagged {
+    elem: u64,
+    tag: u64,
+}
+
+/// Add-wins observed-remove set: each add is a unique (elem, tag) pair; removing
+/// an element tombstones only the tags the remover has observed.
+pub struct OrSet {
+    adds: Vec<Tagged>,
+    dead: Map<u64, bool>,
+}
+
+/// The empty OR-set.
+pub fn OrSet.new() -> OrSet {
+    OrSet { adds: [], dead: Map.new() }
+}
+
+/// Adds `elem` under a replica-local unique `tag`.
+pub fn OrSet.insert(mut s: OrSet, elem: u64, tag: u64) {
+    let t = Tagged { elem: elem, tag: tag }
+    let present: bool = false
+    for a in s.adds { if a.tag == tag { present = true } }
+    if !present { s.adds.push(t) }
+}
+
+/// Marks every tag of `elem` currently known to this replica as removed.
+pub fn OrSet.remove(mut s: OrSet, elem: u64) {
+    let tags: Vec<u64> = []
+    for a in s.adds { if a.elem == elem { tags.push(a.tag) } }
+    for t in tags { s.dead.insert(t, true) }
+}
+
+/// True when at least one add-tag of `elem` is not tombstoned.
+pub fn OrSet.contains(s: OrSet, elem: u64) -> bool {
+    let found: bool = false
+    for a in s.adds {
+        if a.elem == elem && !s.dead.contains(a.tag) { found = true }
+    }
+    found
+}
+
+/// The join of two OR-sets: union of adds and union of tombstones.
+pub fn OrSet.merged(a: OrSet, b: OrSet) -> OrSet {
+    let out = OrSet.new()
+    for t in a.adds { out.insert(t.elem, t.tag) }
+    for t in b.adds { out.insert(t.elem, t.tag) }
+    for k in a.dead.keys() { out.dead.insert(k, true) }
+    for k in b.dead.keys() { out.dead.insert(k, true) }
+    out
+}
+
+/// The live elements of `s`, each listed once, in first-seen order.
+pub fn OrSet.elements(s: OrSet) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in s.adds {
+        if !s.dead.contains(a.tag) {
+            let seen: bool = false
+            for x in out { if x == a.elem { seen = true } }
+            if !seen { out.push(a.elem) }
+        }
+    }
+    out
+}
+
+/// True when two OR-sets have the same live elements.
+pub fn OrSet.same_live(a: OrSet, b: OrSet) -> bool {
+    let xa = a.elements()
+    let xb = b.elements()
+    if xa.len() != xb.len() { false } else {
+        let ok: bool = true
+        for x in xa { if !b.contains(x) { ok = false } }
+        ok
+    }
+}

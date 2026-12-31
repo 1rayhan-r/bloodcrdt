@@ -1,0 +1,140 @@
+/// Deterministic property tests: join laws (commutative, associative, idempotent)
+/// over pseudo-random replica states, plus behaviour tests for each CRDT.
+namespace bloodcrdt
+
+/// xorshift64* state for deterministic test generation.
+struct Rng {
+    state: u64,
+}
+
+/// A generator seeded with `seed` (must be non-zero).
+fn Rng.new(seed: u64) -> Rng {
+    Rng { state: seed }
+}
+
+/// The next pseudo-random u64.
+fn Rng.next(mut r: Rng) -> u64 {
+    let x: u64 = r.state
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    r.state = x
+    x
+}
+
+test "GCounter join is commutative, associative and idempotent" {
+    for seed in 1..120 {
+        let s: u64 = seed.wrapping_mul(2862933555777941757).wrapping_add(3037000493)
+        let r = Rng.new(s)
+        let a = GCounter.new()
+        let b = GCounter.new()
+        let c = GCounter.new()
+        for _ in 0..(r.next() % 10) { a.add(r.next() % 5, r.next() % 1000) }
+        for _ in 0..(r.next() % 10) { b.add(r.next() % 5, r.next() % 1000) }
+        for _ in 0..(r.next() % 10) { c.add(r.next() % 5, r.next() % 1000) }
+        assert GCounter.same(GCounter.merged(a, b), GCounter.merged(b, a))
+        assert GCounter.same(GCounter.merged(GCounter.merged(a, b), c), GCounter.merged(a, GCounter.merged(b, c)))
+        assert GCounter.same(GCounter.merged(a, a), a)
+        assert GCounter.value(GCounter.merged(a, b)) == GCounter.value(GCounter.merged(b, a))
+    }
+}
+
+test "PnCounter converges to the sum of local operations" {
+    for seed in 1..60 {
+        let r = Rng.new(seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407))
+        let a = PnCounter.new()
+        let b = PnCounter.new()
+        let expect: i64 = 0
+        for _ in 0..(r.next() % 12) {
+            let n = r.next() % 50
+            if r.next() % 2 == 0 { a.add(1, n); expect += n.to_i64() } else { a.sub(1, n); expect -= n.to_i64() }
+        }
+        for _ in 0..(r.next() % 12) {
+            let n = r.next() % 50
+            if r.next() % 2 == 0 { b.add(2, n); expect += n.to_i64() } else { b.sub(2, n); expect -= n.to_i64() }
+        }
+        let m1 = PnCounter.merged(a, b)
+        let m2 = PnCounter.merged(b, a)
+        assert PnCounter.same(m1, m2)
+        assert PnCounter.same(PnCounter.merged(m1, m1), m1)
+        assert PnCounter.value(m1) == expect
+    }
+}
+
+test "LwwRegister picks the higher timestamp and breaks ties by replica" {
+    let r1 = Lww.set(10, 5, 1)
+    let r2 = Lww.set(20, 6, 1)
+    assert Lww.merged(r1, r2).value == 20
+    assert Lww.merged(r2, r1).value == 20
+    let r3 = Lww.set(30, 6, 2)
+    assert Lww.merged(r2, r3).value == 30
+    assert Lww.merged(r3, r2).value == 30
+    assert Lww.same(Lww.merged(r3, r2), Lww.merged(r2, r3))
+    assert Lww.same(Lww.merged(r1, r1), r1)
+}
+
+test "GSet is a union" {
+    let a = GSet.new()
+    let b = GSet.new()
+    a.insert(1)
+    a.insert(2)
+    b.insert(2)
+    b.insert(3)
+    let m = GSet.merged(a, b)
+    assert m.len() == 3
+    assert m.contains(1) && m.contains(2) && m.contains(3)
+    assert GSet.same(GSet.merged(a, b), GSet.merged(b, a))
+    assert GSet.same(GSet.merged(a, a), a)
+}
+
+test "TwoPhaseSet remove wins over add" {
+    let a = TwoPhaseSet.new()
+    a.insert(7)
+    a.insert(8)
+    let b = TwoPhaseSet.merged(a, a)
+    b.remove(7)
+    let m = TwoPhaseSet.merged(a, b)
+    assert !m.contains(7)
+    assert m.contains(8)
+}
+
+test "OrSet is add-wins under concurrent add and remove" {
+    let a = OrSet.new()
+    a.insert(1, 100)
+    let b = OrSet.merged(a, a)
+    b.remove(1)
+    a.insert(1, 101)
+    let m = OrSet.merged(a, b)
+    assert m.contains(1)
+    assert m.elements().len() == 1
+
+    let c = OrSet.new()
+    c.insert(5, 7)
+    let d = OrSet.merged(c, c)
+    d.remove(5)
+    let n = OrSet.merged(c, d)
+    assert !n.contains(5)
+    assert n.elements().len() == 0
+}
+
+test "OrSet merge is commutative and idempotent over random ops" {
+    for seed in 1..80 {
+        let r = Rng.new(seed.wrapping_mul(2685821657736338717).wrapping_add(1234567))
+        let a = OrSet.new()
+        let b = OrSet.new()
+        let tag: u64 = 1
+        for _ in 0..(r.next() % 10) {
+            let e = r.next() % 6
+            if r.next() % 3 == 0 { a.remove(e) } else { a.insert(e, tag); tag += 1 }
+        }
+        for _ in 0..(r.next() % 10) {
+            let e = r.next() % 6
+            if r.next() % 3 == 0 { b.remove(e) } else { b.insert(e, tag); tag += 1 }
+        }
+        let m1 = OrSet.merged(a, b)
+        let m2 = OrSet.merged(b, a)
+        assert OrSet.same_live(m1, m2)
+        assert OrSet.same_live(OrSet.merged(m1, m1), m1)
+        assert OrSet.same_live(OrSet.merged(m1, a), m1)
+    }
+}

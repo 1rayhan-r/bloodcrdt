@@ -1,0 +1,33 @@
+/// Last-writer-wins register: (timestamp, replica id) orders writes deterministically.
+namespace bloodcrdt
+
+/// A u64 register where the highest timestamp wins and replica id breaks ties.
+@derive(Copy, std.Eq, std.Show)
+pub struct Lww {
+    value: u64,
+    ts: u64,
+    replica: u64,
+}
+
+/// The zero register.
+pub fn Lww.new() -> Lww {
+    Lww { value: 0, ts: 0, replica: 0 }
+}
+
+/// A write at logical time `ts` by `replica`.
+pub fn Lww.set(value: u64, ts: u64, replica: u64) -> Lww {
+    Lww { value: value, ts: ts, replica: replica }
+}
+
+/// The join of two registers: compare (ts, replica), keep the greater.
+pub fn Lww.merged(a: Lww, b: Lww) -> Lww {
+    if b.ts > a.ts { b }
+    else if b.ts < a.ts { a }
+    else if b.replica > a.replica { b }
+    else { a }
+}
+
+/// True when both registers hold the same value, timestamp and replica.
+pub fn Lww.same(a: Lww, b: Lww) -> bool {
+    a.value == b.value && a.ts == b.ts && a.replica == b.replica
+}
